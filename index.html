@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scrub-a-Pup</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <h1>Scrub-a-Pup</h1>
+    <p>It's bath time for Maple!</p>
+    <dl class="shop" aria-label="Grooming shop account">
+      <div><dt>Shop balance</dt><dd id="balance">$0</dd></div>
+      <div><dt>Baths completed</dt><dd id="completed">0</dd></div>
+      <div><dt>Pay per bath</dt><dd id="bath-pay"></dd></div>
+    </dl>
+    <div class="scene" id="bath">
+      <div class="window" aria-hidden="true"></div>
+      <div class="shelf" aria-hidden="true"><span></span></div>
+      <div class="tub" aria-hidden="true"></div>
+      <div class="pup">
+        <img src="maple.png" alt="Maple, a golden retriever standing in side profile" width="1536" height="1024" draggable="false">
+        <canvas id="mud" width="600" height="400" aria-hidden="true" hidden></canvas>
+        <button class="spot" type="button" data-area="head"></button>
+        <button class="spot" type="button" data-area="chest"></button>
+        <button class="spot" type="button" data-area="back"></button>
+        <button class="spot" type="button" data-area="belly"></button>
+        <button class="spot" type="button" data-area="front legs"></button>
+        <button class="spot" type="button" data-area="hind legs"></button>
+        <button class="spot" type="button" data-area="tail"></button>
+      </div>
+      <div class="soap-bar" aria-hidden="true" hidden></div>
+      <div class="shower" aria-hidden="true" hidden>
+        <span class="shower-head"></span>
+        <span class="water-stream"></span>
+      </div>
+      <div class="towel" aria-hidden="true" hidden></div>
+    </div>
+    <div class="controls">
+      <span class="tool" id="tool"></span>
+      <p id="status" role="status"></p>
+      <button id="keyboard-scrub" type="button">Scrub with keyboard</button>
+      <button id="again" type="button" hidden>Give Maple another bath</button>
+    </div>
+  </main>
+  <script>
+    const steps = [
+      { name: '🧽 Soap', action: 'Scrub', hint: 'Press and rub the soap back and forth across Maple’s coat.' },
+      { name: '🚿 Rinse', action: 'Rinse', hint: 'Hold and drag the shower head across Maple’s coat.' },
+      { name: '🧺 Dry', action: 'Dry', hint: 'Tap Maple’s coat to pat her dry.' }
+    ];
+    const bath = document.querySelector('#bath');
+    const spots = [...document.querySelectorAll('.spot')];
+    const tool = document.querySelector('#tool');
+    const status = document.querySelector('#status');
+    const again = document.querySelector('#again');
+    const treated = new Set();
+    const mud = document.querySelector('#mud');
+    const coat = document.querySelector('.pup img');
+    const soapBar = document.querySelector('.soap-bar');
+    const shower = document.querySelector('.shower');
+    const towel = document.querySelector('.towel');
+    towel.addEventListener('animationend', () => { towel.hidden = true; });
+    const scrubButton = document.querySelector('#keyboard-scrub');
+    const paint = mud.getContext('2d');
+    const brushRadius = 39;
+    const scrubTargets = [];
+    let lastScrub = null;
+
+    // Sample the head, torso, legs, and tail in the image's coordinate space.
+    const silhouette = new Path2D('M 25 60 L 68 45 L 76 25 L 106 17 L 139 31 L 155 63 L 172 92 L 225 118 L 305 130 L 389 123 L 450 146 L 490 161 L 565 154 L 585 174 L 552 211 L 493 228 L 445 203 L 431 243 L 459 312 L 460 372 L 437 374 L 431 323 L 402 287 L 379 251 L 327 254 L 274 268 L 221 270 L 201 301 L 172 370 L 137 379 L 146 336 L 153 281 L 127 246 L 105 207 L 94 151 L 89 103 L 48 103 L 32 83 Z');
+    for (let y = 16; y < mud.height; y += 16) {
+      for (let x = 16; x < mud.width; x += 16) {
+        if (paint.isPointInPath(silhouette, x, y)) scrubTargets.push({ x, y, clean: false });
+      }
+    }
+
+    function resetMud() {
+      scrubTargets.forEach(target => { target.clean = false; });
+      paint.globalCompositeOperation = 'source-over';
+      paint.clearRect(0, 0, mud.width, mud.height);
+      paint.fillStyle = '#54311cc4';
+      paint.fillRect(0, 0, mud.width, mud.height);
+      for (let i = 0; i < 340; i++) {
+        const x = (i * 137.51) % mud.width;
+        const y = (i * 91.37) % mud.height;
+        paint.beginPath();
+        paint.ellipse(x, y, 4 + i % 19, 3 + i % 10, i, 0, Math.PI * 2);
+        paint.fillStyle = i % 3 === 0 ? '#32190770' : '#aa774a68';
+        paint.fill();
+      }
+      paint.globalCompositeOperation = 'destination-in';
+      if (coat.complete && coat.naturalWidth) {
+        paint.drawImage(coat, 0, 0, mud.width, mud.height);
+      } else {
+        paint.fill(silhouette);
+      }
+      paint.globalCompositeOperation = 'source-over';
+    }
+
+    function scrub(x, y) {
+      const from = lastScrub ?? { x, y };
+      const dx = x - from.x;
+      const dy = y - from.y;
+      const distanceSquared = dx * dx + dy * dy;
+      paint.globalCompositeOperation = 'destination-out';
+      paint.lineWidth = brushRadius * 2;
+      paint.lineCap = 'round';
+      paint.beginPath();
+      paint.moveTo(from.x, from.y);
+      paint.lineTo(x + (distanceSquared ? 0 : .01), y);
+      paint.stroke();
+      paint.globalCompositeOperation = 'source-over';
+
+      for (const target of scrubTargets) {
+        if (target.clean) continue;
+        const fraction = distanceSquared
+          ? Math.max(0, Math.min(1, ((target.x - from.x) * dx + (target.y - from.y) * dy) / distanceSquared))
+          : 0;
+        target.clean = Math.hypot(target.x - from.x - fraction * dx, target.y - from.y - fraction * dy) <= brushRadius;
+      }
+
+      lastScrub = { x, y };
+      const remaining = scrubTargets.filter(target => !target.clean).length;
+      if (remaining === 0) {
+        phase++;
+        drag = null;
+        lastScrub = null;
+        render();
+        if (document.activeElement === scrubButton) spots[0].focus();
+      } else {
+        status.textContent = steps[0].hint + ' ' + Math.floor(100 * (1 - remaining / scrubTargets.length)) + '% clean.';
+      }
+    }
+
+    function scrubAtPointer(event) {
+      const sceneBounds = bath.getBoundingClientRect();
+      soapBar.style.left = (event.clientX - sceneBounds.left - bath.clientLeft) + 'px';
+      soapBar.style.top = (event.clientY - sceneBounds.top - bath.clientTop) + 'px';
+      soapBar.hidden = false;
+      const bounds = mud.getBoundingClientRect();
+      scrub((event.clientX - bounds.left) * mud.width / bounds.width,
+        (event.clientY - bounds.top) * mud.height / bounds.height);
+    }
+
+    scrubButton.addEventListener('click', () => {
+      if (phase !== 0) return;
+      const target = scrubTargets.find(target => !target.clean);
+      lastScrub = null;
+      scrub(target.x, target.y);
+    });
+
+    coat.addEventListener('load', () => {
+      if (phase === 0 && !scrubTargets.some(target => target.clean)) resetMud();
+    });
+    const bathPay = 15;
+    const accountKey = 'scrub-a-pup.completed-baths';
+    const dollars = new Intl.NumberFormat('en-US', {
+      style: 'currency', currency: 'USD', maximumFractionDigits: 0
+    });
+    const balance = document.querySelector('#balance');
+    const completed = document.querySelector('#completed');
+    document.querySelector('#bath-pay').textContent = dollars.format(bathPay);
+    let baths = 0;
+    try {
+      const savedBaths = Number(localStorage.getItem(accountKey));
+      if (Number.isSafeInteger(savedBaths) && savedBaths >= 0) baths = savedBaths;
+    } catch {
+      // The shop can still track earnings for this session.
+    }
+    let phase = 0;
+    let drag = null;
+
+    function render() {
+      const step = steps[phase];
+      balance.textContent = dollars.format(baths * bathPay);
+      completed.textContent = baths;
+      tool.textContent = step ? step.name : '✨ Bath complete';
+      mud.hidden = phase !== 0;
+      if (phase !== 0) soapBar.hidden = true;
+      if (phase !== 1) shower.hidden = true;
+      scrubButton.hidden = phase !== 0;
+      status.textContent = phase === 0
+        ? step.hint + ' 0% clean.'
+        : step ? step.hint + ' Left: ' + spots.filter(spot => !treated.has(spot)).map(spot => spot.dataset.area).join(', ') + '.'
+        : 'Maple is clean! ' + dollars.format(bathPay) + ' added to your shop balance.';
+      again.hidden = Boolean(step);
+      spots.forEach(spot => {
+        spot.setAttribute('aria-label', step ? step.action + ' ' + spot.dataset.area : 'Clean spot');
+        spot.classList.toggle('done', phase === 0 || !step || treated.has(spot));
+      });
+    }
+
+    function treat(spot) {
+      if (phase === 0 || !spot || !steps[phase] || treated.has(spot)) return;
+      const hadFocus = document.activeElement === spot;
+      treated.add(spot);
+      if (treated.size === spots.length) {
+        phase++;
+        treated.clear();
+        drag = null;
+        if (phase === steps.length) {
+          baths++;
+          try {
+            localStorage.setItem(accountKey, String(baths));
+          } catch {
+            // Keep the current earnings visible if storage is unavailable.
+          }
+        }
+      }
+      render();
+      if (hadFocus) (spots.find(candidate => !candidate.classList.contains('done')) || again).focus();
+    }
+
+    function positionTool(element, x, y) {
+      const bounds = bath.getBoundingClientRect();
+      element.style.left = (x - bounds.left - bath.clientLeft) + 'px';
+      element.style.top = (y - bounds.top - bath.clientTop) + 'px';
+      element.hidden = false;
+    }
+
+    function treatNear(x, y, reach) {
+      const currentPhase = phase;
+      for (const spot of spots) {
+        if (phase !== currentPhase) break;
+        const target = spot.getBoundingClientRect();
+        const dx = x - (target.left + target.width / 2);
+        const dy = y - (target.top + target.height / 2);
+        if (Math.hypot(dx, dy) <= target.width / 2 + reach) treat(spot);
+      }
+    }
+
+    function sprayAtPointer(event) {
+      positionTool(shower, event.clientX, event.clientY);
+      treatNear(event.clientX, event.clientY, 10);
+    }
+
+    function patWithTowel(x, y) {
+      towel.hidden = true;
+      void towel.offsetWidth;
+      positionTool(towel, x, y);
+    }
+
+    bath.addEventListener('pointerdown', event => {
+      const spot = event.target.closest('.spot');
+      if (!steps[phase] || !event.isPrimary || event.button !== 0 || (!spot && phase !== 1 && !event.target.closest('.pup'))) return;
+      event.preventDefault();
+      bath.setPointerCapture(event.pointerId);
+      drag = event.pointerId;
+      lastScrub = null;
+      if (phase === 0) scrubAtPointer(event);
+      else if (phase === 1) sprayAtPointer(event);
+      else {
+        patWithTowel(event.clientX, event.clientY);
+        treatNear(event.clientX, event.clientY, 16);
+      }
+    });
+    bath.addEventListener('pointermove', event => {
+      if (drag !== event.pointerId) return;
+      if (phase === 0) {
+        scrubAtPointer(event);
+        return;
+      }
+      if (phase === 1) sprayAtPointer(event);
+    });
+    bath.addEventListener('lostpointercapture', () => {
+      soapBar.hidden = true;
+      shower.hidden = true;
+      drag = null;
+      lastScrub = null;
+    });
+    spots.forEach(spot => {
+      spot.addEventListener('click', event => {
+        if (event.detail !== 0) return;
+        if (phase === 2) {
+          const bounds = spot.getBoundingClientRect();
+          patWithTowel(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+        }
+        treat(spot);
+      });
+    });
+
+    again.addEventListener('click', () => {
+      phase = 0;
+      towel.hidden = true;
+      treated.clear();
+      resetMud();
+      render();
+      scrubButton.focus();
+    });
+    resetMud();
+    render();
+  </script>
+</body>
+</html>
